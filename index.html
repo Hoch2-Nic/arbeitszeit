@@ -247,8 +247,7 @@
     <h2>Monatsbericht</h2>
     <button class="btn btn-primary" onclick="sharePDF()">📄 PDF speichern / teilen</button>
     <button class="btn btn-secondary" onclick="downloadCSV()">📊 Excel-Datei (CSV) speichern</button>
-    <button class="btn btn-secondary" onclick="printMonth()">🖨️ Drucken</button>
-    <p class="hint">PDF: Öffnet das Teilen-Menü, dort „In Dateien sichern“, Mail oder WhatsApp wählen.</p>
+    <p class="hint">PDF: Öffnet das Teilen-Menü, dort „In Dateien sichern“, Mail, WhatsApp oder „Drucken“ wählen.</p>
   </div>
   <div class="card">
     <h2>Datensicherung</h2>
@@ -775,15 +774,20 @@ function printMonth(){
 
 /* Echte PDF-Datei ohne Bibliothek: iOS-Home-Bildschirm-Apps öffnen den Druckdialog nicht mehr zuverlässig */
 const HELV_W = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
-const PDF_MAP = {'–':0x96,'—':0x97,'−':0x2D,'„':0x84,'“':0x93,'”':0x94,'‚':0x82,'‘':0x91,'’':0x92,'…':0x85,'€':0x80,'•':0x95};
+const PDF_MAP = {'–':0x96,'—':0x97,'−':0x96,'„':0x84,'“':0x93,'”':0x94,'‚':0x82,'‘':0x91,'’':0x92,'…':0x85,'€':0x80,'•':0x95};
 function pdfByte(ch){
   if(PDF_MAP[ch] != null) return PDF_MAP[ch];
   const c = ch.charCodeAt(0);
   return (c >= 32 && c <= 255) ? c : 0x3F;
 }
-function pdfWidth(s, size){
+function pdfWidth(s, size, bold){
   let w = 0;
-  for(const ch of s){ const b = pdfByte(ch); w += (b >= 32 && b <= 126) ? HELV_W[b-32] : (b === 0xB7 ? 278 : 556); }
+  for(const ch of s){
+    const b = pdfByte(ch);
+    let cw = (b >= 32 && b <= 126) ? HELV_W[b-32] : (b === 0xB7 ? 278 : 556);
+    if(bold) cw = (b === 0x3A || b === 0x3B) ? 333 : (b >= 0x30 && b <= 0x39) || b === 0x2B || b === 0x96 ? cw : cw * 1.06;
+    w += cw;
+  }
   return w * size / 1000;
 }
 function pdfStr(s){
@@ -792,65 +796,68 @@ function pdfStr(s){
   return '(' + o + ')';
 }
 function buildMonthPDF(){
+  // Optik wie der frühere Ausdruck aus der App (Druckansicht #print-area)
   const R = reportData();
-  const PW = 595.28, PH = 841.89, L = 30, TW = PW - 2*L;
-  const cols = [110,100,75,75,55,55,65], rh = 17, fs = 9;
+  const PW = 595.28, PH = 841.89, L = 28, TW = PW - 2*L;
+  const cols = [97,90,92,88,53,52,67], rh = 19.5, fs = 9.5, base = 13.5;
   let c = '';
   const f = n => n.toFixed(2);
-  const fit = (s, max, size) => { while(s.length > 1 && pdfWidth(s, size) > max) s = s.slice(0, -2) + '…'; return s; };
+  const fit = (s, max, size, bold) => { while(s.length > 1 && pdfWidth(s, size, bold) > max) s = s.slice(0, -2) + '…'; return s; };
   const txt = (s, x, y, size, bold, align) => {
-    if(!s) return;
-    if(align === 'r') x -= pdfWidth(s, size);
-    if(align === 'c') x -= pdfWidth(s, size) / 2;
+    if(!s) return 0;
+    const w = pdfWidth(s, size, bold);
+    if(align === 'r') x -= w;
+    if(align === 'c') x -= w / 2;
     c += `BT /${bold ? 'F2' : 'F1'} ${size} Tf ${f(x)} ${f(y)} Td ${pdfStr(s)} Tj ET\n`;
+    return w;
   };
   const line = (x1, y1, x2, y2, w) => { c += `${w} w ${f(x1)} ${f(y1)} m ${f(x2)} ${f(y2)} l S\n`; };
-  const fill = (x, y, w, h) => { c += `0.93 g ${f(x)} ${f(y)} ${f(w)} ${f(h)} re f 0 g\n`; };
 
-  let y = PH - 50;
+  let y = PH - 45;
   txt(R.title, L, y, 15, true); y -= 18;
-  txt(R.sub, L, y, 10); y -= 16;
+  txt(R.sub, L, y, 10); y -= 14;
 
   const top = y;
-  const row = (cells, bold, shade) => {
-    if(shade) fill(L, y - rh, TW, rh);
+  c += '0.6 G\n';
+  line(L, top, L + TW, top, 0.75);
+  const row = (cells, head) => {
     let x = L;
     cells.forEach((v, i) => {
       const w = cols[i];
-      const s = fit(String(v), w - 8, fs);
-      if(i >= 2) txt(s, x + w - 4, y - 12, fs, bold, 'r'); else txt(s, x + 4, y - 12, fs, bold);
+      const s = fit(String(v), w - 10, fs, head);
+      if(i >= 2 && !head) txt(s, x + w - 5, y - base, fs, false, 'r'); else txt(s, x + 5, y - base, fs, head);
       x += w;
     });
     y -= rh;
-    line(L, y, L + TW, y, 0.5);
+    line(L, y, L + TW, y, 0.75);
   };
-  c += '0.6 G\n';
-  line(L, top, L + TW, top, 0.5);
-  row(R.head, true, true);
-  R.rows.forEach(r => row(r, false, false));
+  row(R.head, true);
+  R.rows.forEach(r => row(r, false));
   // Summenzeile: "Summe" über die ersten vier Spalten
-  fill(L, y - rh, TW, rh);
-  txt('Summe', L + 4, y - 12, fs, true);
+  txt('Summe', L + 5, y - base, fs, true);
   let sx = L + cols[0] + cols[1] + cols[2] + cols[3];
-  R.sum.forEach((v, i) => { sx += cols[4+i]; txt(v, sx - 4, y - 12, fs, true, 'r'); });
+  R.sum.forEach((v, i) => { sx += cols[4+i]; txt(v, sx - 5, y - base, fs, true, 'r'); });
   y -= rh;
-  line(L, y, L + TW, y, 0.5);
+  line(L, y, L + TW, y, 0.75);
   // senkrechte Linien
   let vx = L;
-  line(vx, top, vx, y, 0.5);
+  line(vx, top, vx, y, 0.75);
   cols.forEach((w, i) => {
     vx += w;
-    if(i < 3) line(vx, top, vx, y + rh, 0.5); else line(vx, top, vx, y, 0.5);
+    if(i < 3) line(vx, top, vx, y + rh, 0.75); else line(vx, top, vx, y, 0.75);
   });
   c += '0 G\n';
 
+  // Saldo-Zeile mit fetten Werten
   y -= 20;
-  txt(`Monatssaldo (bis ${R.today}): ${R.saldo} Std  ·  Überstunden gesamt: ${R.total} Std`, L, y, 10.5);
+  let tx = L;
+  [['Monatssaldo (bis ' + R.today + '): ', false], [R.saldo, true], [' Std  ·  Überstunden gesamt:  ', false], [R.total, true], [' Std', false]]
+    .forEach(([s, bold]) => { tx += txt(s, tx, y, 10.5, bold); });
 
-  y -= 50;
+  y -= 44;
   const sw = (TW - 24) / 2;
   [[L, 'Datum, Unterschrift Arbeitnehmer/in'], [L + sw + 24, 'Datum, Unterschrift Arbeitgeber/in']].forEach(([x, s]) => {
-    line(x, y, x + sw, y, 0.8);
+    line(x, y, x + sw, y, 0.75);
     txt(s, x + sw/2, y - 12, 9, false, 'c');
   });
 
