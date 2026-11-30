@@ -245,9 +245,10 @@
   </div>
   <div class="card">
     <h2>Monatsbericht</h2>
-    <button class="btn btn-primary" onclick="printMonth()">📄 Als PDF drucken / teilen</button>
+    <button class="btn btn-primary" onclick="sharePDF()">📄 PDF speichern / teilen</button>
     <button class="btn btn-secondary" onclick="downloadCSV()">📊 Excel-Datei (CSV) speichern</button>
-    <p class="hint">PDF: Im Druck-Dialog „Als PDF sichern“ oder „Teilen“ wählen.</p>
+    <button class="btn btn-secondary" onclick="printMonth()">🖨️ Drucken</button>
+    <p class="hint">PDF: Öffnet das Teilen-Menü, dort „In Dateien sichern“, Mail oder WhatsApp wählen.</p>
   </div>
   <div class="card">
     <h2>Datensicherung</h2>
@@ -730,37 +731,154 @@ function downloadCSV(){
   csv += `;;;;Summe;${fmtDec(st.ist)};${fmtDec(st.soll)};${fmtDec(st.ist - st.soll)}\n`;
   downloadFile(csv, `Arbeitszeit_${viewYear}-${pad(viewMonth+1)}.csv`, 'text/csv;charset=utf-8');
 }
-function printMonth(){
+/* Monatsbericht: gleiche Daten für PDF-Datei und Druck */
+function reportData(){
   const st = monthStats(viewYear, viewMonth);
   const total = totalSaldo();
   const today = todayStr();
-  let rows = '';
-  for(const r of monthRows(viewYear, viewMonth)){
+  const rows = monthRows(viewYear, viewMonth).map(r => {
     const e = r.i.entry || {};
     const label = r.i.type ? (r.i.type === 'holiday' ? (r.i.hol || 'Feiertag') : TYPE_LABEL[r.i.type]) : '';
+    // Ist leer lassen bei Zukunftstagen ohne Eintrag und Feiertagen am Wochenende
     const showIst = (r.i.type && (r.i.type !== 'holiday' || r.i.workday)) || (r.i.soll && r.ds <= today);
-    rows += `<tr>
-      <td>${WEEKDAYS[r.d.getDay()]}, ${fmtDateAT(r.ds)}</td>
-      <td>${label}</td>
-      <td class="num">${fmtTimes(e, 'start')}</td><td class="num">${fmtTimes(e, 'end')}</td>
-      <td class="num">${showIst ? fmtHM(r.i.ist) : ''}</td>
-      <td class="num">${r.i.soll ? fmtHM(r.i.soll) : ''}</td>
-      <td class="num">${showIst ? fmtSaldo(r.i.ist - r.i.soll) : ''}</td>
-    </tr>`;
-  }
+    return [WEEKDAYS[r.d.getDay()] + ', ' + fmtDateAT(r.ds), label,
+            fmtTimes(e, 'start'), fmtTimes(e, 'end'),
+            showIst ? fmtHM(r.i.ist) : '', r.i.soll ? fmtHM(r.i.soll) : '',
+            showIst ? fmtSaldo(r.i.ist - r.i.soll) : ''];
+  });
+  return {
+    title: 'Arbeitszeitnachweis – ' + MONTHS[viewMonth] + ' ' + viewYear,
+    sub: (db.settings.name ? 'Name: ' + db.settings.name + ' · ' : '') + 'Wochenstunden: ' + fmtDec(db.settings.weeklyHours),
+    head: ['Datum','Typ','Von','Bis','Ist','Soll','Differenz'],
+    rows,
+    sum: [fmtHM(st.ist), fmtHM(st.soll), fmtSaldo(st.ist - st.soll)],
+    saldo: fmtSaldo(st.saldoToDate), total: fmtSaldo(total), today: fmtDateAT(today)
+  };
+}
+function printMonth(){
+  const R = reportData();
+  const td = (v, i) => `<td${i >= 2 ? ' class="num"' : ''}>${v}</td>`;
   document.getElementById('print-area').innerHTML = `
-    <h1>Arbeitszeitnachweis – ${MONTHS[viewMonth]} ${viewYear}</h1>
-    <div class="sub">${db.settings.name ? 'Name: ' + db.settings.name + ' · ' : ''}Wochenstunden: ${fmtDec(db.settings.weeklyHours)}</div>
+    <h1>${R.title}</h1>
+    <div class="sub">${R.sub}</div>
     <table>
-      <tr><th>Datum</th><th>Typ</th><th>Von</th><th>Bis</th><th>Ist</th><th>Soll</th><th>Differenz</th></tr>
-      ${rows}
-      <tr><th colspan="4">Summe</th><th class="num">${fmtHM(st.ist)}</th><th class="num">${fmtHM(st.soll)}</th><th class="num">${fmtSaldo(st.ist - st.soll)}</th></tr>
+      <tr>${R.head.map(h => `<th>${h}</th>`).join('')}</tr>
+      ${R.rows.map(r => `<tr>${r.map(td).join('')}</tr>`).join('')}
+      <tr><th colspan="4">Summe</th>${R.sum.map(v => `<th class="num">${v}</th>`).join('')}</tr>
     </table>
     <div class="totals">
-      Monatssaldo (bis ${fmtDateAT(today)}): <b>${fmtSaldo(st.saldoToDate)}</b> Std &nbsp;·&nbsp; Überstunden gesamt: <b>${fmtSaldo(total)}</b> Std
+      Monatssaldo (bis ${R.today}): <b>${R.saldo}</b> Std &nbsp;·&nbsp; Überstunden gesamt: <b>${R.total}</b> Std
     </div>
     <div class="sig"><div>Datum, Unterschrift Arbeitnehmer/in</div><div>Datum, Unterschrift Arbeitgeber/in</div></div>`;
   window.print();
+}
+
+/* Echte PDF-Datei ohne Bibliothek: iOS-Home-Bildschirm-Apps öffnen den Druckdialog nicht mehr zuverlässig */
+const HELV_W = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+const PDF_MAP = {'–':0x96,'—':0x97,'−':0x2D,'„':0x84,'“':0x93,'”':0x94,'‚':0x82,'‘':0x91,'’':0x92,'…':0x85,'€':0x80,'•':0x95};
+function pdfByte(ch){
+  if(PDF_MAP[ch] != null) return PDF_MAP[ch];
+  const c = ch.charCodeAt(0);
+  return (c >= 32 && c <= 255) ? c : 0x3F;
+}
+function pdfWidth(s, size){
+  let w = 0;
+  for(const ch of s){ const b = pdfByte(ch); w += (b >= 32 && b <= 126) ? HELV_W[b-32] : (b === 0xB7 ? 278 : 556); }
+  return w * size / 1000;
+}
+function pdfStr(s){
+  let o = '';
+  for(const ch of s){ const b = pdfByte(ch); if(b === 0x28 || b === 0x29 || b === 0x5C) o += '\\'; o += String.fromCharCode(b); }
+  return '(' + o + ')';
+}
+function buildMonthPDF(){
+  const R = reportData();
+  const PW = 595.28, PH = 841.89, L = 30, TW = PW - 2*L;
+  const cols = [110,100,75,75,55,55,65], rh = 17, fs = 9;
+  let c = '';
+  const f = n => n.toFixed(2);
+  const fit = (s, max, size) => { while(s.length > 1 && pdfWidth(s, size) > max) s = s.slice(0, -2) + '…'; return s; };
+  const txt = (s, x, y, size, bold, align) => {
+    if(!s) return;
+    if(align === 'r') x -= pdfWidth(s, size);
+    if(align === 'c') x -= pdfWidth(s, size) / 2;
+    c += `BT /${bold ? 'F2' : 'F1'} ${size} Tf ${f(x)} ${f(y)} Td ${pdfStr(s)} Tj ET\n`;
+  };
+  const line = (x1, y1, x2, y2, w) => { c += `${w} w ${f(x1)} ${f(y1)} m ${f(x2)} ${f(y2)} l S\n`; };
+  const fill = (x, y, w, h) => { c += `0.93 g ${f(x)} ${f(y)} ${f(w)} ${f(h)} re f 0 g\n`; };
+
+  let y = PH - 50;
+  txt(R.title, L, y, 15, true); y -= 18;
+  txt(R.sub, L, y, 10); y -= 16;
+
+  const top = y;
+  const row = (cells, bold, shade) => {
+    if(shade) fill(L, y - rh, TW, rh);
+    let x = L;
+    cells.forEach((v, i) => {
+      const w = cols[i];
+      const s = fit(String(v), w - 8, fs);
+      if(i >= 2) txt(s, x + w - 4, y - 12, fs, bold, 'r'); else txt(s, x + 4, y - 12, fs, bold);
+      x += w;
+    });
+    y -= rh;
+    line(L, y, L + TW, y, 0.5);
+  };
+  c += '0.6 G\n';
+  line(L, top, L + TW, top, 0.5);
+  row(R.head, true, true);
+  R.rows.forEach(r => row(r, false, false));
+  // Summenzeile: "Summe" über die ersten vier Spalten
+  fill(L, y - rh, TW, rh);
+  txt('Summe', L + 4, y - 12, fs, true);
+  let sx = L + cols[0] + cols[1] + cols[2] + cols[3];
+  R.sum.forEach((v, i) => { sx += cols[4+i]; txt(v, sx - 4, y - 12, fs, true, 'r'); });
+  y -= rh;
+  line(L, y, L + TW, y, 0.5);
+  // senkrechte Linien
+  let vx = L;
+  line(vx, top, vx, y, 0.5);
+  cols.forEach((w, i) => {
+    vx += w;
+    if(i < 3) line(vx, top, vx, y + rh, 0.5); else line(vx, top, vx, y, 0.5);
+  });
+  c += '0 G\n';
+
+  y -= 20;
+  txt(`Monatssaldo (bis ${R.today}): ${R.saldo} Std  ·  Überstunden gesamt: ${R.total} Std`, L, y, 10.5);
+
+  y -= 50;
+  const sw = (TW - 24) / 2;
+  [[L, 'Datum, Unterschrift Arbeitnehmer/in'], [L + sw + 24, 'Datum, Unterschrift Arbeitgeber/in']].forEach(([x, s]) => {
+    line(x, y, x + sw, y, 0.8);
+    txt(s, x + sw/2, y - 12, 9, false, 'c');
+  });
+
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
+    `<< /Length ${c.length} >>\nstream\n${c}endstream`
+  ];
+  let out = '%PDF-1.4\n%\xE2\xE3\xCF\xD3\n';
+  const offs = [];
+  objs.forEach((o, i) => { offs.push(out.length); out += `${i+1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Uint8Array.from(out, ch => ch.charCodeAt(0));
+}
+async function sharePDF(){
+  const bytes = buildMonthPDF();
+  const name = `Arbeitszeit_${MONTHS[viewMonth]}_${viewYear}.pdf`;
+  const file = new File([bytes], name, {type: 'application/pdf'});
+  if(navigator.canShare && navigator.canShare({files: [file]})){
+    try{ await navigator.share({files: [file]}); return; }
+    catch(e){ if(e.name === 'AbortError') return; }
+  }
+  downloadFile(bytes, name, 'application/pdf');
 }
 function exportBackup(){
   downloadFile(JSON.stringify(db, null, 1), 'arbeitszeit-backup-' + todayStr() + '.json', 'application/json');
